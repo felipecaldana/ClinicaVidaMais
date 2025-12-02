@@ -1,0 +1,207 @@
+import sqlite3 as sql
+
+conexao = sql.connect("cadastro.db")
+cursor = conexao.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS pessoas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    idade INTEGER NOT NULL,
+    telefone TEXT NOT NULL UNIQUE
+)
+""")
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS consultas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paciente_id INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    hora TEXT NOT NULL,
+    confirmada INTEGER DEFAULT 0,
+    FOREIGN KEY(paciente_id) REFERENCES pessoas(id),
+    UNIQUE(data, hora)
+)
+""")
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS receitas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    consulta_id INTEGER NOT NULL,
+    texto TEXT NOT NULL,
+    FOREIGN KEY(consulta_id) REFERENCES consultas(id)
+)
+""")
+conexao.commit()
+
+def cadastrar():
+    nome = input("Digite o nome: ")
+    idade = input("Digite a idade: ")
+    telefone = input("Digite o telefone: ")
+    cursor.execute("INSERT INTO pessoas (nome, idade, telefone) VALUES (?, ?, ?)", (nome, idade, telefone))
+    conexao.commit()
+    print("Cadastro realizado com sucesso!\n")
+
+def listar():
+    cursor.execute("SELECT * FROM pessoas")
+    registros = cursor.fetchall()
+    if not registros:
+        print("Nenhum cadastro encontrado.\n")
+        return
+    print("Lista de Cadastros:")
+    for pessoa in registros:
+        print(f"ID: {pessoa[0]}, Nome: {pessoa[1]}, Idade: {pessoa[2]}, Telefone: {pessoa[3]}")
+    print()
+
+def excluir():
+    listar()
+    id_pessoa = input("Digite o ID que deseja excluir: ")
+    cursor.execute("DELETE FROM pessoas WHERE id = ?", (id_pessoa,))
+    conexao.commit()
+    if cursor.rowcount > 0:
+        print(f"ID {id_pessoa} excluído!\n")
+    else:
+        print("ID não encontrado.\n")
+
+def buscar():
+    nome = input("Digite o nome para buscar: ")
+    cursor.execute("SELECT * FROM pessoas WHERE nome = ?", (nome,))
+    registros = cursor.fetchall()
+    if not registros:
+        print("Nenhum cadastro encontrado.\n")
+        return
+    print("Resultados da busca:\n")
+    for pessoa in registros:
+        print(f"ID: {pessoa[0]}, Nome: {pessoa[1]}, Idade: {pessoa[2]}, Telefone: {pessoa[3]}")
+    print()
+
+def horarios_disponiveis(data):
+    todos_horarios = [f"{h:02d}:00" for h in range(8,19)]
+    cursor.execute("SELECT hora FROM consultas WHERE data = ?", (data,))
+    ocupados = [row[0] for row in cursor.fetchall()]
+    return [h for h in todos_horarios if h not in ocupados]
+
+def agendar():
+    listar()
+    paciente_id = input("Digite o ID do paciente para agendar consulta: ")
+    data = input("Digite a data da consulta (DD/MM/YYYY): ")
+    disponiveis = horarios_disponiveis(data)
+    if not disponiveis:
+        print("Não há horários disponíveis para esta data.\n")
+        return
+    print("Horários disponíveis:")
+    for h in disponiveis:
+        print(h)
+    hora = input("Escolha um horário disponível: ")
+    if hora not in disponiveis:
+        print("Horário não disponível!\n")
+        return
+    try:
+        cursor.execute("INSERT INTO consultas (paciente_id, data, hora) VALUES (?, ?, ?)", (paciente_id, data, hora))
+        conexao.commit()
+        print("Consulta agendada com sucesso!\n")
+    except sql.IntegrityError:
+        print("Erro: horário já ocupado ou paciente não existe.\n")
+
+def confirmar_consulta():
+    listar_consultas_dia()
+    consulta_id = input("Digite o ID da consulta para confirmar: ")
+    cursor.execute("UPDATE consultas SET confirmada = 1 WHERE id = ?", (consulta_id,))
+    conexao.commit()
+    if cursor.rowcount > 0:
+        print("Consulta confirmada com sucesso!\n")
+    else:
+        print("Consulta não encontrada.\n")
+
+def cancelar_consulta():
+    listar_consultas_dia()
+    consulta_id = input("Digite o ID da consulta para cancelar: ")
+    cursor.execute("DELETE FROM consultas WHERE id = ?", (consulta_id,))
+    conexao.commit()
+    if cursor.rowcount > 0:
+        print("Consulta cancelada!\n")
+    else:
+        print("Consulta não encontrada.\n")
+
+def gerar_receita():
+    listar_consultas_dia()
+    consulta_id = input("Digite o ID da consulta para gerar receita: ")
+    texto = input("Digite o texto da receita: ")
+    cursor.execute("INSERT INTO receitas (consulta_id, texto) VALUES (?, ?)", (consulta_id, texto))
+    conexao.commit()
+    print("Receita gerada com sucesso!\n")
+    imprimir_receita(consulta_id)
+
+def imprimir_receita(consulta_id):
+    cursor.execute("SELECT receitas.id, pessoas.nome, receitas.texto FROM receitas JOIN consultas ON receitas.consulta_id = consultas.id JOIN pessoas ON consultas.paciente_id = pessoas.id WHERE consultas.id = ?", (consulta_id,))
+    receita = cursor.fetchone()
+    if receita:
+        print("\n--- Receita Médica ---")
+        print(f"ID Receita: {receita[0]}")
+        print(f"Paciente: {receita[1]}")
+        print(f"Conteúdo: {receita[2]}")
+        print("----------------------\n")
+
+def listar_consultas_dia():
+    data = input("Digite a data para consultar agenda (DD/MM/YYYY): ")
+    cursor.execute("""
+        SELECT consultas.id, pessoas.nome, consultas.hora, consultas.confirmada
+        FROM consultas
+        JOIN pessoas ON consultas.paciente_id = pessoas.id
+        WHERE consultas.data = ?
+        ORDER BY consultas.hora ASC
+    """, (data,))
+    registros = cursor.fetchall()
+    if not registros:
+        print("Nenhuma consulta agendada nesta data.\n")
+        return
+    print(f"Consultas agendadas para {data}:")
+    for consulta in registros:
+        status = "Confirmada" if consulta[3] == 1 else "Pendente"
+        print(f"ID: {consulta[0]}, Paciente: {consulta[1]}, Horário: {consulta[2]}, Status: {status}")
+    print()
+
+
+def menu():
+    while True:
+        print("\n Sistema de Clínica Vida+ ")
+        print("1 - Cadastrar Paciente")
+        print("2 - Lista de Cadastros")
+        print("3 - Excluir Cadastro")
+        print("4 - Buscar Nome")
+        print("5 - Agendar Consulta")
+        print("6 - Consultar Agenda do Dia")
+        print("7 - Confirmar Consulta")
+        print("8 - Cancelar Consulta")
+        print("9 - Gerar Receita")
+        print("10 - Sair")
+
+        opcao = input("Escolha uma opção: ")
+
+        if opcao == "1":
+            cadastrar()
+        elif opcao == "2":
+            listar()
+        elif opcao == "3":
+            excluir()
+        elif opcao == "4":
+            buscar()
+        elif opcao == "5":
+            agendar()
+        elif opcao == "6":
+            listar_consultas_dia()
+        elif opcao == "7":
+            confirmar_consulta()
+        elif opcao == "8":
+            cancelar_consulta()
+        elif opcao == "9":
+            gerar_receita()
+        elif opcao == "10":
+            print("Saindo do sistema.")
+            break
+        else:
+            print("Opção inválida! Tente novamente.\n")
+
+
+menu()
+conexao.close()
